@@ -30,7 +30,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let window =
         AppWindow::new().inspect_err(|error| log!("startup: the window failed: {error}"))?;
     log!("startup: window built");
-    let administrator = osflux_engine::is_elevated();
+    let administrator = osflux_engine::current_platform().is_elevated();
     log!("startup: running as Administrator: {administrator}");
     let shell = Shell::install(&window, settings, settings_path, administrator);
     log_first_frame(&window);

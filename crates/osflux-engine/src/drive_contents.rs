@@ -237,14 +237,16 @@ pub fn inspect_device_contents(device: &PhysicalDevice) -> DriveContents {
     }
 
     match device::open_read_only(&device.path) {
-        Ok(drive) => inspect_drive_contents(&drive),
+        Ok(drive) => inspect_drive_contents(&*drive),
         Err(error) => DriveContents::unknown(format!("the drive could not be read: {error}")),
     }
 }
 
-/// Inspects a drive that is already open. Nothing is written.
-pub fn inspect_drive_contents(drive: &dyn DeviceRead) -> DriveContents {
-    let disk = match Disk::new(drive) {
+/// Inspects a drive that is already open, for reading only or for writing.
+/// Nothing is written.
+pub fn inspect_drive_contents<R: DeviceRead + ?Sized>(drive: &R) -> DriveContents {
+    let reader = Reader(drive);
+    let disk = match Disk::new(&reader) {
         Ok(disk) => disk,
         Err(reason) => return DriveContents::unknown(reason),
     };
@@ -255,6 +257,28 @@ pub fn inspect_drive_contents(drive: &dyn DeviceRead) -> DriveContents {
             DriveContents::unknown(format!("the drive could not be read: {reason}"))
         }
         Err(Problem::NotEligible(reason)) => DriveContents::has_data(reason, None, Vec::new()),
+    }
+}
+
+/// Lends any reader, a drive opened through the platform included, to the
+/// inspection, which works on `&dyn DeviceRead`.
+struct Reader<'a, R: ?Sized>(&'a R);
+
+impl<R: DeviceRead + ?Sized> DeviceRead for Reader<'_, R> {
+    fn read_exact_at(
+        &self,
+        offset: u64,
+        buffer: &mut [u8],
+    ) -> osflux_core::device::DeviceResult<()> {
+        self.0.read_exact_at(offset, buffer)
+    }
+
+    fn size_bytes(&self) -> osflux_core::device::DeviceResult<u64> {
+        self.0.size_bytes()
+    }
+
+    fn sector_size_bytes(&self) -> osflux_core::device::DeviceResult<u32> {
+        self.0.sector_size_bytes()
     }
 }
 

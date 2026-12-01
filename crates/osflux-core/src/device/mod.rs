@@ -2,29 +2,8 @@ use std::error::Error;
 use std::fmt;
 
 mod disk_metadata;
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(windows)]
-mod windows;
-
-#[cfg(target_os = "linux")]
-pub use linux::LinuxBlockDevice as Device;
-#[cfg(target_os = "linux")]
-pub use linux::LinuxBlockDevice as NativeBlockDevice;
-#[cfg(target_os = "macos")]
-pub use macos::MacOsBlockDevice as Device;
-#[cfg(target_os = "macos")]
-pub use macos::MacOsBlockDevice as NativeBlockDevice;
-#[cfg(windows)]
-pub use windows::WindowsBlockDevice as Device;
-#[cfg(windows)]
-pub use windows::WindowsBlockDevice as NativeBlockDevice;
-#[cfg(windows)]
-pub use windows::WindowsReadOnlyDevice as ReadOnlyDevice;
-#[cfg(not(windows))]
-pub use UnsupportedReadOnlyDevice as ReadOnlyDevice;
+pub(crate) mod windows;
 
 pub type DeviceResult<T> = Result<T, DeviceError>;
 
@@ -83,7 +62,7 @@ pub trait DeviceRead {
     fn sector_size_bytes(&self) -> DeviceResult<u32>;
 }
 
-impl<T: BlockDevice> DeviceRead for T {
+impl<T: BlockDevice + ?Sized> DeviceRead for T {
     fn read_exact_at(&self, offset: u64, buffer: &mut [u8]) -> DeviceResult<()> {
         let read = self.read_at(offset, buffer)?;
         if read != buffer.len() {
@@ -104,45 +83,24 @@ impl<T: BlockDevice> DeviceRead for T {
     }
 }
 
-/// Opens a whole drive for reading only. Nothing is locked or dismounted, so
-/// the drive's volumes stay usable while OSflux looks at it.
-pub fn open_read_only(path: &str) -> DeviceResult<ReadOnlyDevice> {
-    ReadOnlyDevice::open(path)
+/// Opens a whole drive for reading only, through the current platform.
+/// Nothing is locked or dismounted, so the drive's volumes stay usable while
+/// OSflux looks at it.
+pub fn open_read_only(path: &str) -> DeviceResult<Box<dyn DeviceRead>> {
+    crate::platform::current().open_for_reading(path)
 }
 
-/// Stands in for a read-only drive on platforms where OSflux cannot open
-/// drives yet.
-#[cfg(not(windows))]
-pub struct UnsupportedReadOnlyDevice;
-
-#[cfg(not(windows))]
-impl UnsupportedReadOnlyDevice {
-    pub fn open(_path: &str) -> DeviceResult<Self> {
-        Err(DeviceError::Unsupported {
-            operation: "reading a drive",
-        })
-    }
+/// Opens a whole drive for writing, through the current platform.
+pub fn open_for_writing(
+    path: &str,
+    busy_volumes: BusyVolumes,
+) -> DeviceResult<Box<dyn BlockDevice>> {
+    crate::platform::current().open_for_writing(path, busy_volumes)
 }
 
-#[cfg(not(windows))]
-impl DeviceRead for UnsupportedReadOnlyDevice {
-    fn read_exact_at(&self, _offset: u64, _buffer: &mut [u8]) -> DeviceResult<()> {
-        Err(DeviceError::Unsupported {
-            operation: "reading a drive",
-        })
-    }
-
-    fn size_bytes(&self) -> DeviceResult<u64> {
-        Err(DeviceError::Unsupported {
-            operation: "reading a drive",
-        })
-    }
-
-    fn sector_size_bytes(&self) -> DeviceResult<u32> {
-        Err(DeviceError::Unsupported {
-            operation: "reading a drive",
-        })
-    }
+/// Every whole drive the current platform shows.
+pub fn list_physical_devices() -> Vec<PhysicalDevice> {
+    crate::platform::current().list_drives()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,26 +218,6 @@ impl DeviceAccess {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn is_placeholder_serial(value: &str) -> bool {
     value.chars().all(|character| character == '0')
-}
-
-#[cfg(windows)]
-pub fn list_physical_devices() -> Vec<PhysicalDevice> {
-    windows::list_physical_devices()
-}
-
-#[cfg(target_os = "linux")]
-pub fn list_physical_devices() -> Vec<PhysicalDevice> {
-    linux::list_physical_devices()
-}
-
-#[cfg(target_os = "macos")]
-pub fn list_physical_devices() -> Vec<PhysicalDevice> {
-    macos::list_physical_devices()
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn list_physical_devices() -> Vec<PhysicalDevice> {
-    Vec::new()
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ pub mod clock;
 mod crc;
 pub mod drive_contents;
 pub mod fat32;
+mod fat_reader;
 pub mod file_copy;
 mod fingerprint;
 pub mod image_family;

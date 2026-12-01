@@ -698,22 +698,22 @@ fn probe_partition(disk: &Disk, entry: &PartitionEntry) -> Result<FilesystemProb
 
 /// The fields of a FAT12, FAT16 or FAT32 boot sector that OSflux needs.
 #[derive(Debug)]
-struct FatBootSector {
-    kind: FilesystemKind,
-    bytes_per_sector: u64,
-    sectors_per_cluster: u64,
-    reserved_sectors: u64,
-    fat_count: u64,
-    fat_sectors: u64,
-    total_sectors: u64,
-    cluster_count: u64,
-    root_cluster: u32,
-    fs_info_sector: u64,
-    label: Option<String>,
+pub(crate) struct FatBootSector {
+    pub(crate) kind: FilesystemKind,
+    pub(crate) bytes_per_sector: u64,
+    pub(crate) sectors_per_cluster: u64,
+    pub(crate) reserved_sectors: u64,
+    pub(crate) fat_count: u64,
+    pub(crate) fat_sectors: u64,
+    pub(crate) total_sectors: u64,
+    pub(crate) cluster_count: u64,
+    pub(crate) root_cluster: u32,
+    pub(crate) fs_info_sector: u64,
+    pub(crate) label: Option<String>,
 }
 
 impl FatBootSector {
-    fn parse(sector: &[u8]) -> Option<Self> {
+    pub(crate) fn parse(sector: &[u8]) -> Option<Self> {
         if sector.len() < 512 || sector[510..512] != [0x55, 0xAA] {
             return None;
         }
@@ -996,7 +996,7 @@ fn scan_fat_root(folder: &[u8]) -> RootScan {
 /// The pieces of a FAT long file name, collected from the entries that come
 /// before its short entry.
 #[derive(Default)]
-struct LongName {
+pub(crate) struct LongName {
     units: Vec<u16>,
     parts: u8,
     seen: u32,
@@ -1004,7 +1004,7 @@ struct LongName {
 }
 
 impl LongName {
-    fn add(&mut self, entry: &[u8]) {
+    pub(crate) fn add(&mut self, entry: &[u8]) {
         let order = entry[0];
         let sequence = order & 0x1F;
         if order & 0x40 != 0 {
@@ -1029,7 +1029,7 @@ impl LongName {
     }
 
     /// The long name, if every piece arrived and it belongs to `short_name`.
-    fn take(&mut self, short_name: &[u8; 11]) -> Option<String> {
+    pub(crate) fn take(&mut self, short_name: &[u8; 11]) -> Option<String> {
         let complete = self.parts > 0 && self.seen == (1u32 << self.parts) - 1;
         let matches = short_name_checksum(short_name) == self.checksum;
         let units = std::mem::take(&mut self.units);
@@ -1051,7 +1051,7 @@ fn short_name_checksum(short_name: &[u8; 11]) -> u8 {
     })
 }
 
-fn format_short_name(short_name: &[u8; 11], case_flags: u8) -> String {
+pub(crate) fn format_short_name(short_name: &[u8; 11], case_flags: u8) -> String {
     let mut raw = *short_name;
     if raw[0] == 0x05 {
         raw[0] = 0xE5;
@@ -1285,11 +1285,11 @@ fn exfat_file_name(set: &[&[u8]], secondary_count: usize) -> Option<String> {
     Some(String::from_utf16_lossy(&units))
 }
 
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
+pub(crate) fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
 
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+pub(crate) fn u32_at(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().expect("4 bytes"))
 }
 

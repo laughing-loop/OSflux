@@ -9,7 +9,9 @@ minor version may change command-line options or output.
 
 ### Added
 
-- **Checking a drive against an image** (engine): `verify_drive_against_image` reads a drive and compares it with a raw disk image or hybrid ISO byte for byte, without writing anything, and reports where they first differ. The command line and Studio will offer it; Windows installer sticks will be checked file by file.
+- **Checking a drive against an image** (engine): `verify_drive_against_image` reads a drive and compares it with the image without writing anything, and reports what differs.
+  - Raw disk images and hybrid ISOs are compared byte for byte.
+  - Windows installer sticks are compared file by file: the boot code in the MBR and the FAT32 boot sector, every folder, and every byte of every file, including each part of a split `install.wim`, against what writing the ISO puts there. The stick's FAT32 volume is read directly. Windows' own `System Volume Information` folder is ignored, other files that were not written are listed, and the answer file is listed as not compared, because it comes from the Windows Setup options chosen at the time.
 
 ### Changed
 

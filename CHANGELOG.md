@@ -7,6 +7,15 @@ minor version may change command-line options or output.
 
 ## [Unreleased]
 
+### Added
+
+- **Checking a drive against an image** (engine): `verify_drive_against_image` reads a drive and compares it with a raw disk image or hybrid ISO byte for byte, without writing anything, and reports where they first differ. The command line and Studio will offer it; Windows installer sticks will be checked file by file.
+
+### Changed
+
+- **One place for the operating system.** Listing, reading and writing drives go through a `Platform` trait in `osflux-core`, which Windows implements. Supporting Linux next means implementing it, with nothing else to change; until then other systems list no drives and open none.
+- **Boot code behind one type.** The code in a drive's boot areas comes from `BootCode`, so legacy BIOS boot can be added as another kind later. The UEFI-only drives written today are byte for byte the same, which a test pins.
+
 ## [0.1.0] - 2026-11-26
 
 The first release of OSflux.

@@ -24,6 +24,7 @@ pub mod target;
 #[cfg(test)]
 mod test_support;
 pub mod udf;
+pub mod verify;
 pub mod wim_split;
 pub mod write_authorization;
 pub mod write_command;
@@ -75,6 +76,7 @@ pub use iso_filesystem_plan::{
     IsoFilesystemPlanError, IsoFilesystemPlanStatus, IsoFilesystemStrategy,
 };
 pub use osflux_core::device::{DeviceAccess, DeviceError};
+pub use osflux_core::platform::{current as current_platform, Platform};
 pub use osflux_core::privilege::is_elevated;
 pub use osflux_core::region::read_region_settings;
 pub use preflight::{
@@ -98,6 +100,10 @@ pub use size_label::size_label;
 pub use target::{
     assess_all_targets, assess_target, assess_target_device, with_drive_contents, TargetAssessment,
     TargetAssessmentError, TargetAssessmentStatus,
+};
+pub use verify::{
+    compare_drive_with_image, verify_drive_against_image, Comparison, VerifyError, VerifyMethod,
+    VerifyReport,
 };
 pub use write_authorization::{
     record_write_authorization, state_directory, AuthorizationProblem, AuthorizationStore,

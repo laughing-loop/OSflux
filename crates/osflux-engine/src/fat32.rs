@@ -6,8 +6,10 @@
 //! The layout follows Microsoft's FAT32 specification (fatgen103):
 //!
 //! - The MBR has one active partition of type 0x0C from 1 MiB to the last
-//!   whole MiB of the drive. Its boot code only prints that the drive starts
-//!   in UEFI mode; there is no BIOS boot path.
+//!   whole MiB of the drive. What its boot code and the volume's boot code
+//!   do comes from [`BootCode`]: today only [`BootCode::UefiOnly`], which
+//!   prints that the drive starts in UEFI mode, so there is no BIOS boot
+//!   path yet.
 //! - Clusters are Microsoft's default size for the volume size. The data
 //!   region starts on a 1 MiB boundary, which suits flash memory.
 //! - Folders come first, then files, each in one contiguous run, so the
@@ -88,6 +90,63 @@ pub struct FatImageOptions {
     pub volume_id: u32,
     pub disk_signature: u32,
     pub unix_seconds: u64,
+    /// Which firmware the drive starts under, and the code that goes in its
+    /// boot areas.
+    pub boot_code: BootCode,
+}
+
+/// The code in the drive's boot areas, which decides how a PC starts from
+/// it: the MBR's first 440 bytes, the code part of the FAT32 boot sector
+/// (from byte 0x5A to the 0x55AA signature), and any reserved sectors after
+/// it that a longer loader needs.
+///
+/// Only [`BootCode::UefiOnly`] exists today. A PC starting in UEFI mode
+/// never runs any of this; one starting in legacy BIOS mode is told to use
+/// the drive's `UEFI:` entry instead. Legacy BIOS boot for Windows will be
+/// another variant: its MBR code, its boot sector code that loads `bootmgr`,
+/// and the further reserved sectors that loader needs. The image's layout
+/// already leaves those sectors free, so adding it changes nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootCode {
+    UefiOnly,
+}
+
+/// Bytes of the MBR available for boot code, before the disk signature.
+const MBR_CODE_BYTES: usize = 440;
+/// Where the FAT32 boot sector's code starts, after its BIOS parameter block.
+const BOOT_SECTOR_CODE_START: usize = 0x5A;
+
+impl BootCode {
+    /// Firmware a drive with this code starts under, for plans and reports.
+    pub fn firmware(self) -> &'static str {
+        match self {
+            Self::UefiOnly => "uefi",
+        }
+    }
+
+    /// The MBR's boot code, at most [`MBR_CODE_BYTES`] bytes.
+    fn mbr_code(self) -> Vec<u8> {
+        match self {
+            Self::UefiOnly => stub_code(0),
+        }
+    }
+
+    /// The FAT32 boot sector's code, which sits at
+    /// [`BOOT_SECTOR_CODE_START`].
+    fn boot_sector_code(self) -> Vec<u8> {
+        match self {
+            Self::UefiOnly => stub_code(BOOT_SECTOR_CODE_START as u16),
+        }
+    }
+
+    /// Further reserved sectors the loader needs, by sector number within
+    /// the partition. FAT32 keeps sectors 0 to 2 and their backups at 6 to
+    /// 8; a loader may use the others before the first FAT.
+    fn reserved_sectors(self) -> Vec<(u64, Vec<u8>)> {
+        match self {
+            Self::UefiOnly => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +252,9 @@ pub struct FatImage {
     boot_sector: Vec<u8>,
     fs_info: Vec<u8>,
     label: String,
+    boot_code: BootCode,
+    /// The loader's further reserved sectors, by byte offset in the image.
+    boot_sectors: Vec<(u64, Vec<u8>)>,
 }
 
 impl FatImage {
@@ -357,11 +419,27 @@ impl FatImage {
             boot_sector: Vec::new(),
             fs_info: Vec::new(),
             label,
+            boot_code: options.boot_code,
+            boot_sectors: Vec::new(),
         };
+        let boot_sectors = options
+            .boot_code
+            .reserved_sectors()
+            .into_iter()
+            .map(|(number, bytes)| {
+                debug_assert!(
+                    number < image.reserved_sectors
+                        && !matches!(number, 0..=2 | 6..=8)
+                        && bytes.len() as u64 <= sector_bytes
+                );
+                (PARTITION_START_BYTES + number * sector_bytes, bytes)
+            })
+            .collect();
         Ok(Self {
             mbr: image.render_mbr(options.disk_signature),
             boot_sector: image.render_boot_sector(options.volume_id),
             fs_info: image.render_fs_info(),
+            boot_sectors,
             ..image
         })
     }
@@ -429,6 +507,9 @@ impl FatImage {
         ];
         for (start, bytes) in fixed {
             copy_overlap(buffer, offset, start, bytes);
+        }
+        for (start, bytes) in &self.boot_sectors {
+            copy_overlap(buffer, offset, *start, bytes);
         }
 
         for copy in 0..FAT_COUNT {
@@ -529,7 +610,8 @@ impl FatImage {
 
     fn render_mbr(&self, disk_signature: u32) -> Vec<u8> {
         let mut mbr = vec![0u8; 512];
-        let code = stub_code(0);
+        let code = self.boot_code.mbr_code();
+        debug_assert!(code.len() <= MBR_CODE_BYTES);
         mbr[..code.len()].copy_from_slice(&code);
         mbr[440..444].copy_from_slice(&disk_signature.to_le_bytes());
 
@@ -570,8 +652,9 @@ impl FatImage {
         boot[67..71].copy_from_slice(&volume_id.to_le_bytes());
         boot[71..82].copy_from_slice(&label_bytes(&self.label));
         boot[82..90].copy_from_slice(b"FAT32   ");
-        let code = stub_code(0x5A);
-        boot[0x5A..0x5A + code.len()].copy_from_slice(&code);
+        let code = self.boot_code.boot_sector_code();
+        debug_assert!(BOOT_SECTOR_CODE_START + code.len() <= 510);
+        boot[BOOT_SECTOR_CODE_START..BOOT_SECTOR_CODE_START + code.len()].copy_from_slice(&code);
         boot[510] = 0x55;
         boot[511] = 0xAA;
         boot
@@ -1228,6 +1311,7 @@ mod tests {
             volume_id: 0x1234_5678,
             disk_signature: 0x0ABC_DEF0,
             unix_seconds: 1_795_022_016,
+            boot_code: super::BootCode::UefiOnly,
         }
     }
 
@@ -1241,6 +1325,33 @@ mod tests {
         let drive = SparseDrive::empty(drive_bytes, 0);
         drive.write(0, bytes);
         drive
+    }
+
+    /// The UEFI-only boot code, now supplied through [`BootCode`], writes
+    /// exactly the bytes it wrote before: the image's SHA-256 is pinned.
+    #[test]
+    fn the_uefi_only_drive_image_is_unchanged() {
+        use sha2::{Digest, Sha256};
+        let (root, contents) = windows_like();
+        let image = FatImage::build(&root, &options(GIB)).unwrap();
+        let bytes = generate(&image, &contents);
+        let hex = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        };
+
+        assert_eq!(
+            hex(&bytes[..2 * MIB as usize]),
+            "31e49daa7e66f62a66ab73e3f6481a9233aba880c8402029ebc9ad744d86be25",
+            "the MBR, boot sectors and FATs"
+        );
+        assert_eq!(
+            hex(&bytes),
+            "7ae77f9901af8583d1ee05a4e02fe0d20a4ef7816cc34cd8810757a0c432d6ee"
+        );
+        assert_eq!(super::BootCode::UefiOnly.firmware(), "uefi");
     }
 
     #[test]

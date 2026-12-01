@@ -18,7 +18,7 @@ use std::path::Path;
 
 use crate::answer_file::{answer_file, Architecture, SetupOptions, ANSWER_FILE_NAME};
 use crate::fat32::{
-    ContentSource, FatDirectory, FatEntry, FatError, FatFile, FatImage, FatImageOptions,
+    BootCode, ContentSource, FatDirectory, FatEntry, FatError, FatFile, FatImage, FatImageOptions,
     MAX_FAT32_FILE_BYTES,
 };
 use crate::fingerprint::stable_fingerprint;
@@ -59,6 +59,9 @@ pub struct UefiFat32Layout {
     /// Bytes of the drive image written, from the MBR to the end of the last
     /// file. The free space after it is not written.
     pub image_bytes: u64,
+    /// The code in the drive's boot areas, which decides the firmware it
+    /// starts under: UEFI only, for now.
+    pub boot_code: BootCode,
     pub sector_bytes: u32,
     pub cluster_bytes: u64,
     pub volume_id: u32,
@@ -298,6 +301,7 @@ pub(crate) fn lay_out_with_limits(
         // Zero means "no signature" to Windows, so the low bit is always set.
         disk_signature: ((seed >> 32) as u32) | 1,
         unix_seconds: created_unix_seconds,
+        boot_code: BootCode::UefiOnly,
     };
     let image = FatImage::build(&tree.root, &options).map_err(FileCopyError::Fat)?;
 
@@ -310,6 +314,7 @@ pub(crate) fn lay_out_with_limits(
         setup_options: setup_options.clone(),
         answer_file_bytes,
         image_bytes: image.image_len(),
+        boot_code: options.boot_code,
         sector_bytes,
         cluster_bytes: image.cluster_bytes(),
         volume_id: options.volume_id,
@@ -379,6 +384,7 @@ pub(crate) fn prepare_with_limits<R: ImageRead>(
         volume_id: layout.volume_id,
         disk_signature: layout.disk_signature,
         unix_seconds: layout.created_unix_seconds,
+        boot_code: layout.boot_code,
     };
     let image = FatImage::build(&tree.root, &options).map_err(FileCopyError::Fat)?;
     Ok(PreparedCopy { image, tree, iso })

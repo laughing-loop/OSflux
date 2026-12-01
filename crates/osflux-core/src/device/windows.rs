@@ -53,16 +53,6 @@ pub struct WindowsBlockDevice {
     locked_volumes: Vec<LockedVolume>,
 }
 
-impl WindowsBlockDevice {
-    pub fn open_raw(path: &str) -> DeviceResult<Self> {
-        Self::open(path)
-    }
-
-    pub fn handle(&self) -> HANDLE {
-        self.handle
-    }
-}
-
 impl BlockDevice for WindowsBlockDevice {
     fn open(path: &str) -> DeviceResult<Self> {
         Self::open_with(path, BusyVolumes::Refuse)
@@ -548,6 +538,37 @@ fn wide_to_string(buffer: &[u16]) -> String {
         .position(|character| *character == 0)
         .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..length])
+}
+
+/// Windows, for [`crate::platform::current`]: drives through the storage
+/// stack, raw access through `\.\PhysicalDriveN` handles.
+pub(crate) struct WindowsPlatform;
+
+impl crate::platform::Platform for WindowsPlatform {
+    fn name(&self) -> &'static str {
+        "Windows"
+    }
+
+    fn list_drives(&self) -> Vec<PhysicalDevice> {
+        list_physical_devices()
+    }
+
+    fn open_for_reading(&self, path: &str) -> DeviceResult<Box<dyn DeviceRead>> {
+        WindowsReadOnlyDevice::open(path).map(|device| Box::new(device) as Box<dyn DeviceRead>)
+    }
+
+    fn open_for_writing(
+        &self,
+        path: &str,
+        busy_volumes: BusyVolumes,
+    ) -> DeviceResult<Box<dyn BlockDevice>> {
+        WindowsBlockDevice::open_with(path, busy_volumes)
+            .map(|device| Box::new(device) as Box<dyn BlockDevice>)
+    }
+
+    fn is_elevated(&self) -> bool {
+        crate::privilege::is_elevated()
+    }
 }
 
 /// Every disk Windows lets OSflux open, with what the storage stack and

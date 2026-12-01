@@ -1,5 +1,6 @@
 pub mod device;
 pub mod pipeline;
+pub mod platform;
 pub mod privilege;
 pub mod region;
 #[cfg(windows)]

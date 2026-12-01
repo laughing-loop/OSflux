@@ -4,7 +4,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use osflux_core::device::{BlockDevice, BusyVolumes, DeviceAccess, DeviceError, NativeBlockDevice};
+use osflux_core::device::{
+    open_for_writing, BlockDevice, BusyVolumes, DeviceAccess, DeviceError, DeviceResult,
+};
 use sha2::{Digest, Sha256};
 
 use crate::answer_file::SetupOptions;
@@ -677,8 +679,7 @@ fn check_setup_options_apply(
 /// The drive's sector size, which the FAT32 layout depends on. Read through
 /// a read-only handle, so nothing is locked yet.
 fn read_sector_size(target_path: &str) -> Result<u32, RawWriteError> {
-    use osflux_core::device::{open_read_only, DeviceRead};
-    open_read_only(target_path)
+    osflux_core::device::open_read_only(target_path)
         .and_then(|drive| drive.sector_size_bytes())
         .map_err(|error| RawWriteError::Blocked {
             reason: format!("could not read the drive's sector size: {error}"),
@@ -835,29 +836,30 @@ fn consume_and_write(
         .consume(plan.target_index)
         .map_err(RawWriteError::AuthorizationStore)?;
     let (device, forced) =
-        open_target::<NativeBlockDevice>(&plan.target_path, approve_forced_dismount)?;
+        open_target(&plan.target_path, open_for_writing, approve_forced_dismount)?;
     *forced_dismount = forced;
-    execute_raw_write(plan, &device, on_progress).map(|report| RawWriteReport {
+    execute_raw_write(plan, &*device, on_progress).map(|report| RawWriteReport {
         forced_dismount: forced,
         ..report
     })
 }
 
-/// Opens the target drive, asking Windows' usual way for its volumes. When
-/// one stays in use, `approve_forced_dismount` is asked, and only on
-/// approval is the drive opened again forcing a dismount. Returns the drive
-/// and whether a dismount was forced.
-fn open_target<D: BlockDevice>(
+/// Opens the target drive with `open`, the platform's way, asking the usual
+/// way for its volumes. When one stays in use, `approve_forced_dismount` is
+/// asked, and only on approval is the drive opened again forcing a
+/// dismount. Returns the drive and whether a dismount was forced.
+fn open_target<D>(
     path: &str,
+    open: impl Fn(&str, BusyVolumes) -> DeviceResult<D>,
     approve_forced_dismount: &mut dyn FnMut(&DeviceError) -> bool,
 ) -> Result<(D, bool), RawWriteError> {
-    match D::open_with(path, BusyVolumes::Refuse) {
+    match open(path, BusyVolumes::Refuse) {
         Ok(device) => Ok((device, false)),
         Err(error @ DeviceError::InUse { .. }) => {
             if !approve_forced_dismount(&error) {
                 return Err(RawWriteError::Open(error));
             }
-            D::open_with(path, BusyVolumes::ForceDismount)
+            open(path, BusyVolumes::ForceDismount)
                 .map(|device| (device, true))
                 .map_err(RawWriteError::Open)
         }
@@ -868,7 +870,7 @@ fn open_target<D: BlockDevice>(
 /// Writes the planned bytes to `device` chunk by chunk, flushes, then,
 /// unless the plan skips verification, reads every byte back and compares it
 /// with the same bytes generated again.
-pub fn execute_raw_write<D: BlockDevice>(
+pub fn execute_raw_write<D: BlockDevice + ?Sized>(
     plan: &RawWritePlan,
     device: &D,
     mut on_progress: impl FnMut(RawWriteProgress),
@@ -1069,7 +1071,7 @@ struct Written {
 
 /// Writes regions of a drive from bytes that can be generated more than
 /// once, then reads them back and compares.
-struct WriteStream<'a, D: BlockDevice> {
+struct WriteStream<'a, D: BlockDevice + ?Sized> {
     device: &'a D,
     device_size: u64,
     chunk_size: usize,
@@ -1077,7 +1079,7 @@ struct WriteStream<'a, D: BlockDevice> {
     cancel: &'a CancelToken,
 }
 
-impl<D: BlockDevice> WriteStream<'_, D> {
+impl<D: BlockDevice + ?Sized> WriteStream<'_, D> {
     /// `regions` are `(start, length)` pairs in drive order; `fill` produces
     /// the bytes for any piece of them; `on_written` sees each piece as it is
     /// written.
@@ -1372,7 +1374,7 @@ mod tests {
 
     fn open_probe(path: &str, approve: bool) -> (Result<bool, RawWriteError>, usize) {
         let mut asked = 0;
-        let outcome = open_target::<OpenProbe>(path, &mut |error| {
+        let outcome = open_target(path, OpenProbe::open_with, &mut |error| {
             assert!(matches!(error, DeviceError::InUse { .. }));
             asked += 1;
             approve
@@ -2137,6 +2139,7 @@ mod tests {
             setup_options: SetupOptions::default(),
             answer_file_bytes: None,
             image_bytes: 4 * MIB,
+            boot_code: crate::fat32::BootCode::UefiOnly,
             sector_bytes: 512,
             cluster_bytes: 4096,
             volume_id: 1,

@@ -9,12 +9,18 @@ minor version may change command-line options or output.
 
 ### Added
 
+- **Subcommands for the command line:** `osflux list`, `osflux write <image> --to <drive>`, `osflux verify <image> --drive <drive>`, `osflux info <image>`, `osflux hash <file>`, `osflux studio` and `osflux completions <shell>` (PowerShell, bash, zsh), each with `--help` and examples.
+  - **Writing is one command.** `osflux write` checks the drive, shows what will be erased, asks for the drive's confirmation phrase (or its code, for an empty drive), then writes and reads every byte back. Scripts can pass the phrase with `--confirm`; `--yes` skips only the final "Type yes" prompt. No option skips the drive's confirmation, and drives OSflux refuses stay refused. Every write, refusal and cancel is added to the audit log, as before.
+  - **Checking a stick afterwards:** `osflux verify` compares a drive with the image it was written from, byte for byte or, for a Windows installer stick, file by file, and exits 3 if it differs.
+  - `--json` for `list`, `info`, `verify` and `hash`, and `--quiet` to print only results, prompts and errors. Exit codes are listed in `osflux --help`: 0 done, 1 could not run, 2 wrong command line, 3 blocked, refused, declined or different.
+  - OSflux 0.1's flags (`--list-devices`, `--assess-target`, `--preflight`, `--intent`, `--write --confirm --execute`, `--yes`, `--json` and the rest) still work, with the same output.
 - **Checking a drive against an image** (engine): `verify_drive_against_image` reads a drive and compares it with the image without writing anything, and reports what differs.
   - Raw disk images and hybrid ISOs are compared byte for byte.
   - Windows installer sticks are compared file by file: the boot code in the MBR and the FAT32 boot sector, every folder, and every byte of every file, including each part of a split `install.wim`, against what writing the ISO puts there. The stick's FAT32 volume is read directly. Windows' own `System Volume Information` folder is ignored, other files that were not written are listed, and the answer file is listed as not compared, because it comes from the Windows Setup options chosen at the time.
 
 ### Changed
 
+- `osflux` with nothing after it prints its help instead of running a demo of the write pipeline (still there as `osflux --blocks=<count>`).
 - **One place for the operating system.** Listing, reading and writing drives go through a `Platform` trait in `osflux-core`, which Windows implements. Supporting Linux next means implementing it, with nothing else to change; until then other systems list no drives and open none.
 - **Boot code behind one type.** The code in a drive's boot areas comes from `BootCode`, so legacy BIOS boot can be added as another kind later. The UEFI-only drives written today are byte for byte the same, which a test pins.
 

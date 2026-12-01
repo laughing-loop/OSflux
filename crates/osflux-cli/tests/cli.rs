@@ -243,7 +243,7 @@ fn copy_region_needs_windows() {
 
 #[test]
 fn help_lists_windows_setup_options() {
-    let output = osflux(&["--help"]);
+    let output = osflux(&["write", "--help"]);
     let text = String::from_utf8_lossy(&output.stdout);
 
     for option in [
@@ -297,6 +297,162 @@ fn help_lists_exit_codes() {
 
     assert_eq!(output.status.code(), Some(0));
     assert!(stdout(&output).contains("Exit codes:"));
+}
+
+#[test]
+fn shows_help_without_a_command() {
+    let output = osflux(&[]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let help = stdout(&output) + &stderr(&output);
+    assert!(help.contains("Usage: osflux"), "{help}");
+    assert!(help.contains("write"), "{help}");
+}
+
+#[test]
+fn write_help_says_the_confirmation_cannot_be_skipped() {
+    let output = osflux(&["write", "--help"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).contains("No option skips it"));
+}
+
+#[test]
+fn a_missing_drive_number_is_a_command_line_mistake() {
+    let output = osflux(&["write", "disk.img"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--to <NUMBER>"));
+}
+
+#[test]
+fn write_refuses_a_drive_that_does_not_exist_and_logs_it() {
+    let path = raw_image();
+    let state_dir = temp_dir();
+
+    // Neither a confirmation nor --yes gets past a refused drive.
+    let output = osflux_in(
+        &[
+            "write",
+            path.to_str().unwrap(),
+            "--to",
+            "250",
+            "--confirm",
+            "OSFLUX ERASE TARGET 250 0000",
+            "--yes",
+        ],
+        &state_dir,
+    );
+    let audit = fs::read_to_string(state_dir.join("audit.log")).unwrap_or_default();
+    let _ = fs::remove_dir_all(&state_dir);
+    let _ = fs::remove_file(&path);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("There is no drive 250."));
+    assert!(audit.contains("write-refused"), "{audit}");
+}
+
+#[test]
+fn verify_reports_a_missing_drive() {
+    let path = raw_image();
+
+    let output = osflux(&["verify", path.to_str().unwrap(), "--drive", "250"]);
+    let _ = fs::remove_file(&path);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("there is no drive 250"));
+    assert!(stderr(&output).contains("osflux list"));
+}
+
+#[test]
+fn info_prints_the_plan_as_json() {
+    let path = raw_image();
+
+    let output = osflux(&["info", path.to_str().unwrap(), "--json"]);
+    let _ = fs::remove_file(&path);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).contains("\"value\": \"ready\""));
+}
+
+#[test]
+fn info_exits_three_for_an_image_it_will_not_write() {
+    let path = temp_file("dat", b"not a disk image");
+
+    let output = osflux(&["info", path.to_str().unwrap()]);
+    let _ = fs::remove_file(&path);
+
+    assert_eq!(output.status.code(), Some(3));
+}
+
+#[test]
+fn hash_prints_a_sha256sums_line() {
+    let path = temp_file("txt", b"abc");
+
+    let text = osflux(&["hash", path.to_str().unwrap()]);
+    let json = osflux(&["hash", path.to_str().unwrap(), "--json"]);
+    let _ = fs::remove_file(&path);
+
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert_eq!(text.status.code(), Some(0));
+    assert_eq!(
+        stdout(&text),
+        format!(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  {name}
+"
+        )
+    );
+    assert_eq!(json.status.code(), Some(0));
+    assert!(stdout(&json).contains(
+        "\"sha256\": \"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\""
+    ));
+    assert!(stdout(&json).contains("\"sizeBytes\": 3"));
+}
+
+#[test]
+fn hash_exits_one_for_a_missing_file() {
+    let path = std::env::temp_dir().join(unique_name("missing"));
+
+    let output = osflux(&["hash", path.to_str().unwrap()]);
+
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn list_prints_a_json_array() {
+    let output = osflux(&["list", "--json"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    let text = stdout(&output);
+    assert!(text.trim_start().starts_with('['), "{text}");
+    assert!(text.trim_end().ends_with(']'), "{text}");
+}
+
+#[test]
+fn prints_completion_scripts() {
+    let powershell = osflux(&["completions", "powershell"]);
+    let bash = osflux(&["completions", "bash"]);
+    let zsh = osflux(&["completions", "zsh"]);
+
+    assert!(stdout(&powershell).contains("Register-ArgumentCompleter"));
+    assert!(stdout(&bash).contains("_osflux"));
+    assert!(stdout(&zsh).contains("#compdef osflux"));
+}
+
+#[test]
+fn the_old_flags_still_work() {
+    let output = osflux(&["--list-devices"]);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).starts_with("OSflux device scan"));
+}
+
+/// A raw disk image OSflux would write: one sector with a boot signature.
+fn raw_image() -> PathBuf {
+    let mut bytes = vec![0u8; 1024];
+    bytes[510] = 0x55;
+    bytes[511] = 0xAA;
+    temp_file("img", &bytes)
 }
 
 /// Runs the CLI with its own empty state folder, so tests never read or

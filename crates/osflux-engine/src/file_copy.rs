@@ -390,6 +390,76 @@ pub(crate) fn prepare_with_limits<R: ImageRead>(
     Ok(PreparedCopy { image, tree, iso })
 }
 
+/// What a stick written from an ISO holds, rebuilt to check one: the same
+/// folders and files, with the same bytes, as the write puts there. The
+/// answer file is left out, because it comes from the Windows Setup options
+/// chosen when the stick was written, which are not known afterwards.
+pub(crate) struct ExpectedStick<R: ImageRead> {
+    tree: CopyTree,
+    iso: R,
+}
+
+/// A file a stick written from the ISO holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExpectedFile {
+    /// Folders and name, separated by `/`, without a leading `/`.
+    pub(crate) path: String,
+    pub(crate) size_bytes: u64,
+    content: usize,
+}
+
+impl<R: ImageRead> ExpectedStick<R> {
+    pub(crate) fn build(iso: R, limits: &CopyLimits) -> Result<Self, FileCopyError> {
+        let volume = read_udf(&iso)?;
+        let tree = copy_tree(&volume, &iso, limits, &SetupOptions::default())?;
+        Ok(Self { tree, iso })
+    }
+
+    /// Every folder, as `a/b`, and every file, in the order the write lays
+    /// them out.
+    pub(crate) fn contents(&self) -> (Vec<String>, Vec<ExpectedFile>) {
+        let mut folders = Vec::new();
+        let mut files = Vec::new();
+        collect(&self.tree.root, "", &mut folders, &mut files);
+        (folders, files)
+    }
+
+    pub(crate) fn read(
+        &self,
+        file: &ExpectedFile,
+        offset: u64,
+        buffer: &mut [u8],
+    ) -> io::Result<()> {
+        CopyContent {
+            iso: &self.iso,
+            tree: &self.tree,
+        }
+        .read_content(file.content, offset, buffer)
+    }
+}
+
+fn collect(
+    folder: &FatDirectory,
+    prefix: &str,
+    folders: &mut Vec<String>,
+    files: &mut Vec<ExpectedFile>,
+) {
+    for entry in &folder.entries {
+        match entry {
+            FatEntry::Directory(child) => {
+                let path = format!("{prefix}{}", child.name);
+                folders.push(path.clone());
+                collect(child, &format!("{path}/"), folders, files);
+            }
+            FatEntry::File(file) => files.push(ExpectedFile {
+                path: format!("{prefix}{}", file.name),
+                size_bytes: file.size_bytes,
+                content: file.content,
+            }),
+        }
+    }
+}
+
 /// Reads file contents for the FAT32 image straight from the ISO.
 struct CopyContent<'a> {
     iso: &'a dyn ImageRead,

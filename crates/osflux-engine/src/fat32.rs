@@ -139,6 +139,25 @@ impl BootCode {
         }
     }
 
+    /// The MBR's first [`MBR_CODE_BYTES`] bytes as written: the code, then
+    /// zeros. Checking a stick compares them.
+    pub(crate) fn mbr_code_area(self) -> Vec<u8> {
+        let mut area = self.mbr_code();
+        area.resize(MBR_CODE_BYTES, 0);
+        area
+    }
+
+    /// The FAT32 boot sector from [`BOOT_SECTOR_CODE_START`] to its
+    /// signature, as written: the code, then zeros.
+    pub(crate) fn boot_sector_code_area(self) -> Vec<u8> {
+        let mut area = self.boot_sector_code();
+        area.resize(510 - BOOT_SECTOR_CODE_START, 0);
+        area
+    }
+
+    /// Where [`BootCode::boot_sector_code_area`] starts in the boot sector.
+    pub(crate) const BOOT_SECTOR_CODE_START: usize = BOOT_SECTOR_CODE_START;
+
     /// Further reserved sectors the loader needs, by sector number within
     /// the partition. FAT32 keeps sectors 0 to 2 and their backups at 6 to
     /// 8; a loader may use the others before the first FAT.
